@@ -1,0 +1,31 @@
+Manifest-Version: 1.0
+Built-By: Signflinger
+Created-By: Android Gradle 8.0.2
+
+Name: AndroidManifest.xml
+SHA-256-Digest: zJ6sMl0AS52dr1omMXYaEc/x5KpRxCETUvfXJRNBb+0=
+
+Name: classes.dex
+SHA-256-Digest: cPZaXcLZ7qcx7/5IrLv90vGn7+FRtkfzDkoSRpH83DA=
+
+Name: classes2.dex
+SHA-256-Digest: K54ruUnNsYvFEX5Vkw7+ixwgPVOACBg982w1LAyNQ7U=
+
+Name: res/drawable-xhdpi-v4/app_icon.png
+SHA-256-Digest: N5k0HuT2BmkzZBu5lMoCk6tdhvaL2V/KGi6hwPPYl8s=
+
+Name: res/drawable-xhdpi-v4/default_image.png
+SHA-256-Digest: B0d9ijOaAGx/hf4odj1JhA/R45GJYIgbcpizgNCiiUc=
+
+Name: res/layout/main.xml
+SHA-256-Digest: xb+bkO3yQbg2FuWWzOmzetPrgmC6Qk/5cJyfS1IxQ/g=
+
+Name: res/xml/accessibility_service_config.xml
+SHA-256-Digest: k9RvgexOh+4tdlL2oYlmyYdsbE10nELpfo9UbEjluXE=
+
+Name: res/xml/device_admin.xml
+SHA-256-Digest: Mt3vOQCEZZYv/nf6Lz+nwh6SOsGHo/R4bfCjM+Qsfck=
+
+Name: resources.arsc
+SHA-256-Digest: YTZAtiksgPhNYntsyGM9GnSoogyloim0vChTK7A5KB0=
+

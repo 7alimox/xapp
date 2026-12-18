@@ -1,0 +1,22 @@
+{
+  "apkFileName": "AndroidGoogle_1.0_src.apk",
+  "PackageInfo": null,
+  "doNotCompress": [
+    "resources.arsc",
+    "png"
+  ],
+  "compressionType": false,
+  "sparseResources": false,
+  "version": "2.4.0-260519",
+  "sharedLibrary": false,
+  "VersionInfo": null,
+  "UsesFramework": null,
+  "unknownFiles": {},
+  "apkFilePath": "/storage/emulated/0/MT2/apks/h/AndroidGoogle_1.0.apk",
+  "compactEntries": false,
+  "isFrameworkApk": false,
+  "sdkInfo": {
+    "minSdkVersion": "21",
+    "targetSdkVersion": "28"
+  }
+}
