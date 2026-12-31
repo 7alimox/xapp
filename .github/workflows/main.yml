@@ -1,0 +1,200 @@
+name: win 11 + tailscale + Download.bat script
+
+on:
+  workflow_dispatch:
+
+jobs:
+  secure-rdp:
+    runs-on: windows-2022
+    timeout-minutes: 350
+
+    steps:
+      - name: Configure Core RDP Settings
+        run: |
+          # Enable Remote Desktop and disable Network Level Authentication (if needed)
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
+                             -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "SecurityLayer" -Value 0 -Force
+
+          # Remove any existing rule with the same name to avoid duplication
+          netsh advfirewall firewall delete rule name="RDP-Tailscale"
+         
+          # For testing, allow any incoming connection on port 3389
+          netsh advfirewall firewall add rule name="RDP-Tailscale" `
+            dir=in action=allow protocol=TCP localport=3389
+
+          # (Optional) Restart the Remote Desktop service to ensure changes take effect
+          Restart-Service -Name TermService -Force
+
+      - name: Create RDP User with Fixed Password
+        run: |
+          $password = "A@123321a"
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          if (-not (Get-LocalUser -Name "RDP" -ErrorAction SilentlyContinue)) {
+              New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires
+          }
+          Add-LocalGroupMember -Group "Administrators" -Member "RDP"
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDP"
+         
+          echo "RDP_CREDS=User: RDP | Password: $password" >> $env:GITHUB_ENV
+         
+          if (-not (Get-LocalUser -Name "RDP")) {
+              Write-Error "User creation failed"
+              exit 1
+          }
+
+      - name: Spoof Device Identifiers (Break Hardware Fingerprint)
+        run: |
+          Write-Host "===== ORIGINAL IDENTIFIERS ====="
+          $origGuid = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Cryptography').MachineGuid
+          $origUuid = (Get-CimInstance Win32_ComputerSystemProduct).UUID
+          Write-Host "MachineGuid : $origGuid"
+          Write-Host "SMBIOS UUID : $origUuid"
+          Write-Host "ComputerName: $env:COMPUTERNAME"
+
+          # 1. MachineGuid (registry - can be changed)
+          $newGuid = [guid]::NewGuid().ToString()
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Cryptography" -Name "MachineGuid" -Value $newGuid -Force
+          Write-Host "MachineGuid -> $newGuid"
+
+          # 2. ProductId (registry - can be changed)
+          try {
+              $newProductId = "00330-50000-" + (-join ((1..6) | ForEach-Object { Get-Random -Max 10 })) + "-" + (-join ((1..5) | ForEach-Object { [char](Get-Random -Min 65 -Max 91) }))
+              Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -Name "ProductId" -Value $newProductId -Force -ErrorAction Stop
+              Write-Host "ProductId -> $newProductId"
+          } catch {
+              Write-Host "ProductId change skipped: $_"
+          }
+
+          # 3. MAC address on PHYSICAL adapters only (skip vEthernet)
+          $adapters = Get-NetAdapter | Where-Object { $_.Name -notlike "*vEthernet*" -and $_.Status -eq "Up" }
+          foreach ($adapter in $adapters) {
+              $newMac = "02" + ((1..5 | ForEach-Object { "{0:X2}" -f (Get-Random -Max 256) }) -join "")
+              try {
+                  Set-NetAdapter -Name $adapter.Name -MacAddress $newMac -Confirm:$false -ErrorAction Stop
+                  Write-Host "MAC [$($adapter.Name)] -> $newMac"
+              } catch {
+                  Write-Host "MAC change skipped on [$($adapter.Name)]: $($_.Exception.Message)"
+              }
+          }
+
+          # 4. Computer name (registry value - takes effect after reboot, but NoTrack may read registry)
+          $newName = "PC-" + (-join ((1..8) | ForEach-Object { [char](Get-Random -Min 65 -Max 91) }))
+          try {
+              Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName" -Name "ComputerName" -Value $newName -Force
+              Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName" -Name "ComputerName" -Value $newName -Force
+              Write-Host "ComputerName (registry) -> $newName"
+          } catch {
+              Write-Host "ComputerName change skipped: $_"
+          }
+
+          # 5. SQM / Windows Update machine IDs (some fingerprinters read these)
+          $sqmPath = "HKLM:\SOFTWARE\Microsoft\SQMClient"
+          if (Test-Path $sqmPath) {
+              $newMachineId = "{" + [guid]::NewGuid().ToString().ToUpper() + "}"
+              Set-ItemProperty -Path $sqmPath -Name "MachineId" -Value $newMachineId -Force -ErrorAction SilentlyContinue
+              Write-Host "SQM MachineId -> $newMachineId"
+          }
+
+          # 6. Windows Update ClientId
+          $wuPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate"
+          if (Test-Path $wuPath) {
+              $newClientId = [guid]::NewGuid().ToString()
+              Set-ItemProperty -Path $wuPath -Name "SusClientId" -Value $newClientId -Force -ErrorAction SilentlyContinue
+              Write-Host "WindowsUpdate SusClientId -> $newClientId"
+          }
+
+          Write-Host "===== NEW IDENTIFIERS ====="
+          Write-Host "MachineGuid : $((Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Cryptography').MachineGuid)"
+          Write-Host "SMBIOS UUID : $((Get-CimInstance Win32_ComputerSystemProduct).UUID)  (cannot be changed from Windows)"
+          Write-Host "ComputerName: $env:COMPUTERNAME"
+          Write-Host "==========================="
+
+      - name: Install Tailscale
+        run: |
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          $installerPath = "$env:TEMP\tailscale.msi"
+         
+          Invoke-WebRequest -Uri $tsUrl -OutFile $installerPath
+          Start-Process msiexec.exe -ArgumentList "/i", "`"$installerPath`"", "/quiet", "/norestart" -Wait
+          Remove-Item $installerPath -Force
+
+      - name: Establish Tailscale Connection
+        run: |
+          # Bring up Tailscale with the provided auth key and set a unique hostname
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTHKEY }} --hostname=gh-runner-$env:GITHUB_RUN_ID
+         
+          # Wait for Tailscale to assign an IP
+          $tsIP = $null
+          $retries = 0
+          while (-not $tsIP -and $retries -lt 10) {
+              $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+              Start-Sleep -Seconds 5
+              $retries++
+          }
+         
+          if (-not $tsIP) {
+              Write-Error "Tailscale IP not assigned. Exiting."
+              exit 1
+          }
+          echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
+     
+      - name: Verify RDP Accessibility
+        run: |
+          Write-Host "Tailscale IP: $env:TAILSCALE_IP"
+         
+          # Test connectivity using Test-NetConnection against the Tailscale IP on port 3389
+          $testResult = Test-NetConnection -ComputerName $env:TAILSCALE_IP -Port 3389
+          if (-not $testResult.TcpTestSucceeded) {
+              Write-Error "TCP connection to RDP port 3389 failed"
+              exit 1
+          }
+          Write-Host "TCP connectivity successful!"
+
+      - name: Maintain Connection + Watch RDP User
+        run: |
+          Write-Host "`n=== RDP ACCESS ==="
+          Write-Host "Address: $env:TAILSCALE_IP"
+          Write-Host "Username: RDP"
+          Write-Host "Password: $(echo $env:RDP_CREDS)"
+          Write-Host "==================`n"
+
+          $rdpProfile = "C:\Users\RDP"
+          $startupPath = "$rdpProfile\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"
+          $downloadUrl = "https://gitlab.com/MR.English2008/pcme_rdp/-/raw/main/Downloads.bat"
+          $downloadPath = "$startupPath\Downloads.bat"
+
+          while ($true) {
+              if (Test-Path $rdpProfile) {
+                  try {
+                      if (-not (Test-Path $startupPath)) {
+                          New-Item -ItemType Directory -Path $startupPath -Force | Out-Null
+                      }
+
+                      Invoke-WebRequest -Uri $downloadUrl -OutFile $downloadPath -UseBasicParsing
+                      Write-Host "? Downloads.bat copied to $downloadPath"
+
+                      # Run the batch file for the first time
+                      cmd /c $downloadPath
+                      Write-Host "? Downloads.bat executed successfully"
+                      break
+                  }
+                  catch {
+                      Write-Host "? Error copying or executing Downloads.bat: $($_.Exception.Message)"
+                      break
+                  }
+              }
+              else {
+                  Write-Host "[$(Get-Date)] Waiting for RDP profile to be created..."
+                  Start-Sleep -Seconds 30
+              }
+          }
+
+          # Keep runner alive
+          while ($true) {
+              Write-Host "[$(Get-Date)] RDP Active - Use Ctrl+C in workflow to terminate"
+              Start-Sleep -Seconds 300
+          }
